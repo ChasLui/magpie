@@ -648,6 +648,56 @@ func TestBiliHermesThroughPrefix(t *testing.T) {
 	}
 }
 
+// TestBiliAgyThroughPrefix: agy takes its endpoint only from its
+// environment (GOOGLE_GEMINI_BASE_URL and CLOUD_CODE_URL; no .env file),
+// so magpie keeps its billion-context switch in bili-agy.json and puts
+// the prefix in the environment when it starts agy (`magpie agy run`).
+func TestBiliAgyThroughPrefix(t *testing.T) {
+	h := sandbox(t)
+	f := newFakeBili(t, h)
+	holdCLI(t, h, "agy")
+	write(t, filepath.Join(h, ".gemini", "antigravity-cli", "settings.json"), "{}\n")
+
+	serving, served, stopped := false, 0, 0
+	was := []any{biliServe, biliStop, biliServing}
+	biliServe = func(string) error { served++; serving = true; return nil }
+	biliStop = func() { stopped++; serving = false }
+	biliServing = func() bool { return serving }
+	t.Cleanup(func() {
+		biliServe = was[0].(func(string) error)
+		biliStop = was[1].(func())
+		biliServing = was[2].(func() bool)
+	})
+
+	if on, ok := biliOnFor(t)["agy"]; !ok || on {
+		t.Fatalf("Antigravity CLI offered %v, on %v", ok, on)
+	}
+	v, err := SetBili("agy", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(v.Restart, []string{"agy"}) || v.Backup == "" {
+		t.Fatalf("restart %v, backup %q", v.Restart, v.Backup)
+	}
+	if served != 1 || !agent.AgyBiliOn() || !biliOnFor(t)["agy"] {
+		t.Fatalf("served %d, on %v, shown %v", served, agent.AgyBiliOn(), biliOnFor(t)["agy"])
+	}
+	serving = false
+	keepBiliServe(context.Background())
+	if served != 2 {
+		t.Fatalf("bili start run %d times, want 2", served)
+	}
+	if _, err := SetBili("agy", false); err != nil {
+		t.Fatal(err)
+	}
+	if stopped != 1 || agent.AgyBiliOn() || biliOnFor(t)["agy"] {
+		t.Fatalf("stopped %d, on %v, shown %v", stopped, agent.AgyBiliOn(), biliOnFor(t)["agy"])
+	}
+	if len(filter(f.runs, "plugin install", "plugin remove")) != 0 {
+		t.Fatalf("ran %v", f.runs)
+	}
+}
+
 // TestBiliDshThroughPrefix (VantH_off on X): DeepSeek Harness had no row
 // on billion-context's page. bili's plugin for dsh rides proxy settings of
 // dsh's process, which magpie's http://127.0.0.1 route never takes, so dsh

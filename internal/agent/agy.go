@@ -73,7 +73,20 @@ const agyModels = "customModelsConfig.customModels"
 // (x-goog-api-key) alone. A command copied before, with the plain token,
 // still reaches magpie.
 func AgyLaunch(model string) string {
-	return agyLaunchAt(gateway.URL(), agentKey("agy"), agySettingsFile(), model, runtime.GOOS == "windows")
+	gw := gateway.URL()
+	bili := AgyBiliOn()
+	if bili {
+		gw = BiliPrefix + gw
+	}
+	cmd := agyLaunchAt(gw, agentKey("agy"), agySettingsFile(), model, runtime.GOOS == "windows")
+	if !bili || os.Getenv("CLOUD_CODE_URL") != "" {
+		return cmd
+	}
+	cloud := BiliPrefix + agyCloudCode
+	if runtime.GOOS == "windows" {
+		return `$env:CLOUD_CODE_URL="` + cloud + `"; ` + cmd
+	}
+	return "CLOUD_CODE_URL=" + cloud + " " + cmd
 }
 
 // agyOverride is the name of magpie's settings file in agy's folder.
@@ -441,7 +454,15 @@ func agyIn(at place) *Agent {
 		Start: func() Starting {
 			s := Starting{Bin: "agy", Flag: "--model", Plain: agyPlain}
 			if v := overModel(); usesMagpie(v) {
-				s.Env, s.Model = []string{"GEMINI_API_KEY=" + key(), "GOOGLE_GEMINI_BASE_URL=" + gw()}, v
+				base := gw()
+				s.Env = []string{"GEMINI_API_KEY=" + key(), "GOOGLE_GEMINI_BASE_URL=" + base}
+				if !distro && AgyBiliOn() {
+					s.Env[1] = "GOOGLE_GEMINI_BASE_URL=" + BiliPrefix + base
+					if os.Getenv("CLOUD_CODE_URL") == "" {
+						s.Env = append(s.Env, "CLOUD_CODE_URL="+BiliPrefix+agyCloudCode)
+					}
+				}
+				s.Model = v
 				s.Args = []string{"--settings", at.native(over)}
 			}
 			return s

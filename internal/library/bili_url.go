@@ -31,11 +31,12 @@ import (
 // KeepLinked), ended with magpie; one the user started is used as it is.
 
 // biliOrigin is where bili start listens: 8787, the port bili keeps for
-// it (its lanes take 18787 and up).
-const biliOrigin = "http://127.0.0.1:8787"
-
-// biliPrefix is what goes before the gateway's address.
-const biliPrefix = biliOrigin + "/bili/"
+// it (its lanes take 18787 and up). biliPrefix is what goes before the
+// gateway's address; agy shares both (agent.BiliOrigin, agent.BiliPrefix).
+const (
+	biliOrigin = agent.BiliOrigin
+	biliPrefix = agent.BiliPrefix
+)
 
 // biliURLLane is an agent bili folds through its /bili/ prefix: whether
 // its magpie provider goes through it, and putting it there (prefix
@@ -115,6 +116,15 @@ var biliURLLanes = map[string]biliURLLane{
 		on:   func(a *agent.Agent) bool { return strings.HasPrefix(almaURL(a), biliPrefix) },
 		set:  func(a *agent.Agent, prefix string) error { return almaThrough(a, prefix) },
 		live: true,
+	},
+	// agy takes its endpoint only from its environment (GOOGLE_GEMINI_BASE_URL
+	// and CLOUD_CODE_URL), so there is no file of agy's to carry the prefix:
+	// magpie keeps the switch itself (agent.AgyBiliOn) and puts the prefix in
+	// the environment when it starts agy (`magpie agy run`), so the switch
+	// asks for a restart.
+	"agy": {
+		on:  func(a *agent.Agent) bool { return agent.AgyBiliOn() },
+		set: func(a *agent.Agent, prefix string) error { return agent.SetAgyBili(prefix != "") },
 	},
 }
 

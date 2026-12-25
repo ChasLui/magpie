@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/gateway"
 )
 
@@ -102,6 +103,58 @@ func TestAgyRun(t *testing.T) {
 	startLook = func(string) (string, error) { return "", errors.New("not found") }
 	if _, err := runOut(t, "agy", "run"); err == nil || !strings.Contains(err.Error(), "isn't installed") {
 		t.Fatalf("no agy: %v", err)
+	}
+}
+
+// `magpie agy run` and `magpie agy env` with billion-context on: agy's
+// gateway and Cloud Code address go behind bili's /bili/ prefix; the
+// user's own Cloud Code address is left as it is.
+func TestAgyRunBili(t *testing.T) {
+	home := helpHome(t)
+	settings := filepath.Join(home, ".gemini", "antigravity-cli", "magpie-settings.json")
+	os.MkdirAll(filepath.Dir(settings), 0o755)
+	os.WriteFile(settings, []byte(`{"model": "magpie/deepseek/pro", "modelProvider": "gemini"}`), 0o644)
+	t.Setenv("GOOGLE_GEMINI_BASE_URL", "")
+	t.Setenv("CLOUD_CODE_URL", "")
+	if err := agent.SetAgyBili(true); err != nil {
+		t.Fatal(err)
+	}
+	var args, env []string
+	oldExec, oldLook := startExec, startLook
+	t.Cleanup(func() { startExec, startLook = oldExec, oldLook })
+	startExec = func(b, n string, a, e []string) error { args, env = a, e; return nil }
+	real := filepath.Join(home, "bin", "agy")
+	startLook = func(string) (string, error) { return real, nil }
+	envOf := func(k string) string {
+		for _, kv := range env {
+			if strings.HasPrefix(kv, k+"=") {
+				return strings.TrimPrefix(kv, k+"=")
+			}
+		}
+		return ""
+	}
+	wantGW := agent.BiliPrefix + gateway.URL()
+	wantCloud := agent.BiliPrefix + "https://daily-cloudcode-pa.googleapis.com"
+	if _, err := runOut(t, "agy", "run", "-p", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if envOf("GOOGLE_GEMINI_BASE_URL") != wantGW || envOf("CLOUD_CODE_URL") != wantCloud {
+		t.Fatalf("env: url %q, cloud %q", envOf("GOOGLE_GEMINI_BASE_URL"), envOf("CLOUD_CODE_URL"))
+	}
+	if len(args) == 0 || args[len(args)-1] != "hi" {
+		t.Fatalf("args: %v", args)
+	}
+	out, err := runOut(t, "agy", "env")
+	want := "GEMINI_API_KEY=" + gateway.TokenFor("agy") + "\nGOOGLE_GEMINI_BASE_URL=" + wantGW + "\nCLOUD_CODE_URL=" + wantCloud + "\nsettings=" + settings + "\nmodel=magpie/deepseek/pro\n"
+	if err != nil || out != want {
+		t.Fatalf("agy env: %q %v", out, err)
+	}
+	t.Setenv("CLOUD_CODE_URL", "http://127.0.0.1:9/own")
+	if _, err := runOut(t, "agy", "run", "-p", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if envOf("CLOUD_CODE_URL") != "http://127.0.0.1:9/own" || envOf("GOOGLE_GEMINI_BASE_URL") != wantGW {
+		t.Fatalf("own Cloud Code URL: cloud %q, url %q", envOf("CLOUD_CODE_URL"), envOf("GOOGLE_GEMINI_BASE_URL"))
 	}
 }
 
